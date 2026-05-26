@@ -1,6 +1,7 @@
 import Job from "../models/job.js";
 import Application from "../models/application.js";
-import mongoose from "mongoose"; 
+import mongoose from "mongoose";
+import { sendStatusEmail } from "../utils/sendEmail.js";
 
 /* ======================================================
    CREATE JOB
@@ -95,12 +96,28 @@ export const updateApplicantStatus = async (req, res) => {
     application.status = status;
     await application.save();
 
+    // Populate student (with linked user for email) and job details
     await application.populate([
-      { path: "student", select: "name branch cgpa resume" },
-      { path: "job", select: "title" }
+      { path: "student", select: "name branch cgpa resume user", populate: { path: "user", select: "email" } },
+      { path: "job", select: "title company" }
     ]);
 
+    // Respond to the recruiter immediately — email runs asynchronously
     res.status(200).json({ success: true, application });
+
+    // Fire-and-forget: send status notification email to the student
+    const studentEmail = application.student?.user?.email;
+    const studentName  = application.student?.name;
+    const jobTitle     = application.job?.title;
+    const companyName  = application.job?.company;
+
+    if (studentEmail) {
+      sendStatusEmail(studentEmail, studentName, jobTitle, companyName, status).catch((err) =>
+        console.error("[Email] Failed to send status notification:", err)
+      );
+    } else {
+      console.warn("[Email] Student email not found for applicationId:", applicationId);
+    }
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: "Failed to update status" });
